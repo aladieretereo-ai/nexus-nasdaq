@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus Nasdaq MFFU</title>
+    <style>
+        body { background-color: #0b0e14; color: #e2e8f0; font-family: sans-serif; margin: 0; padding: 14px; }
+        .header { text-align: center; font-size: 19px; font-weight: bold; letter-spacing: 1.5px; color: #38bdf8; margin-bottom: 6px; }
+        .mffu-bar { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 8px; font-size: 11px; text-align: center; color: #94a3b8; margin-bottom: 12px; }
+        .mffu-bar b { color: #38bdf8; }
+        .strategy-box { background: #131722; border: 1px solid #2a2e39; border-radius: 8px; padding: 10px; display: flex; justify-content: space-between; margin-bottom: 12px; font-size: 13px; }
+        select { background: #1e293b; color: #fff; border: 1px solid #38bdf8; border-radius: 4px; padding: 4px; }
+        .asset-item { display: flex; justify-content: space-between; padding: 12px; border-bottom: 1px solid #1e293b; cursor: pointer; border-radius: 6px; }
+        .asset-item.selected { background-color: #172554; border-left: 4px solid #38bdf8; }
+        .positive { color: #22c55e; }
+        .negative { color: #ef4444; }
+        .btn-analyze { width: 100%; background: linear-gradient(90deg, #0284c7, #38bdf8); color: #000; font-weight: bold; border: none; padding: 15px; border-radius: 8px; font-size: 15px; margin-top: 14px; cursor: pointer; }
+        .result-card { background: #131722; border: 1px solid #38bdf8; border-radius: 8px; padding: 14px; margin-top: 14px; display: none; }
+        .risk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; font-size: 12px; }
+        .risk-box { background: #1e293b; padding: 8px; border-radius: 6px; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="header">📈 NEXUS NASDAQ PRO 📈</div>
+    <div class="mffu-bar">
+        Cuenta MFFU $25K: Meta <b>$1,500</b> | Max Loss: <b>$1,000 EOD</b> | Límite Diario: <b>$600</b>
+    </div>
+
+    <div class="strategy-box">
+        <span>Temporalidad: 
+            <select id="timeframe">
+                <option value="1m">1 min (Scalp)</option>
+                <option value="5m" selected>5 min (Recomendado)</option>
+                <option value="15m">15 min (Intradía)</option>
+            </select>
+        </span>
+        <span id="market-status" style="font-size: 11px; align-self: center; color: #facc15;">Cargando...</span>
+    </div>
+
+    <div id="asset-list">Cargando futuros...</div>
+
+    <div id="result-card" class="result-card">
+        <div id="res-title" style="font-size: 14px; color: #94a3b8; text-align: center;"></div>
+        <div id="res-direction" style="font-size: 22px; font-weight: bold; margin: 8px 0; text-align: center;"></div>
+        <div id="res-motivo" style="font-size: 12px; color: #cbd5e1; text-align: center; margin-bottom: 10px;"></div>
+        
+        <div class="risk-grid">
+            <div class="risk-box">🛑 Stop Loss<br><b id="res-sl" style="color:#ef4444; font-size:14px;"></b></div>
+            <div class="risk-box">🎯 Take Profit<br><b id="res-tp" style="color:#22c55e; font-size:14px;"></b></div>
+            <div class="risk-box">📊 Contratos (10:1)<br><b id="res-contracts" style="color:#38bdf8; font-size:14px;"></b></div>
+            <div class="risk-box">🛡️ Riesgo / Meta<br><b id="res-usd" style="color:#facc15; font-size:13px;"></b></div>
+        </div>
+    </div>
+
+    <button id="analyze-btn" class="btn-analyze" onclick="analizarSeleccionado()">⚡ ANALIZAR MNQ (NASDAQ)</button>
+
+    <script>
+        const s = document.createElement('script');
+        s.src = "https://" + "telegram.org/js/telegram-web-app.js";
+        s.onload = () => { if (window.Telegram && window.Telegram.WebApp) window.Telegram.WebApp.expand(); };
+        document.head.appendChild(s);
+
+        let activoSeleccionado = "MNQ";
+
+        async function cargarMercado() {
+            try {
+                const res = await fetch('/api/precios');
+                const activos = await res.json();
+                const contenedor = document.getElementById('asset-list');
+                contenedor.innerHTML = '';
+
+                if (activos.length > 0) {
+                    document.getElementById('market-status').innerText = activos[0].estado;
+                }
+
+                activos.forEach(item => {
+                    const div = document.createElement('div');
+                    div.className = 'asset-item' + (item.simbolo === activoSeleccionado ? ' selected' : '');
+                    const colorClase = item.cambio >= 0 ? 'positive' : 'negative';
+                    const signo = item.cambio >= 0 ? '+' : '';
+                    
+                    div.innerHTML = `
+                        <div><strong>${item.nombre}</strong><br><small style="color:#64748b">Futuros CME (NinjaTrader)</small></div>
+                        <div style="text-align:right">
+                            <div><b>${item.precio}</b></div>
+                            <small class="${colorClase}">${signo}${item.cambio}%</small>
+                        </div>
+                    `;
+                    div.onclick = () => {
+                        activoSeleccionado = item.simbolo;
+                        document.getElementById('analyze-btn').innerText = `⚡ ANALIZAR ${activoSeleccionado}`;
+                        cargarMercado();
+                    };
+                    contenedor.appendChild(div);
+                });
+            } catch (e) {
+                document.getElementById('asset-list').innerText = "Reconectando...";
+            }
+        }
+
+        async function analizarSeleccionado() {
+            const btn = document.getElementById('analyze-btn');
+            const tiempo = document.getElementById('timeframe').value;
+            btn.innerText = "⏳ CALCULANDO RIESGO MFFU...";
+            btn.disabled = true;
+
+            try {
+                const res = await fetch(`/api/analizar/${activoSeleccionado}?tiempo=${tiempo}`);
+                const data = await res.json();
+
+                const card = document.getElementById('result-card');
+                card.style.display = 'block';
+                document.getElementById('res-title').innerText = `${data.activo} | Precio: ${data.precio} | RSI: ${data.rsi}`;
+                document.getElementById('res-direction').innerText = data.direccion;
+                document.getElementById('res-motivo').innerText = data.motivo;
+                document.getElementById('res-sl').innerText = `${data.sl_puntos} pts`;
+                document.getElementById('res-tp').innerText = `${data.tp_puntos} pts`;
+                document.getElementById('res-contracts').innerText = `${data.contratos} ${activoSeleccionado}`;
+                document.getElementById('res-usd').innerText = `-$${data.riesgo_usd} / +$${data.ganancia_usd}`;
+            } catch (e) {
+                alert("El servidor está iniciando. Intenta de nuevo en 10 segundos.");
+            } finally {
+                btn.innerText = `⚡ ANALIZAR ${activoSeleccionado}`;
+                btn.disabled = false;
+            }
+        }
+
+        cargarMercado();
+        setInterval(cargarMercado, 15000);
+    </script>
+</body>
+</html>
