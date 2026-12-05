@@ -21,10 +21,13 @@ def estado_mercado_ny():
     ahora = datetime.now(ny_tz)
     dia = ahora.weekday()
     hora = ahora.hour
+    minuto = ahora.minute
     if dia == 5 or (dia == 4 and hora >= 17) or (dia == 6 and hora < 18):
         return "CERRADO (Abre Dom 6:00 PM NY)"
     if hora == 17:
         return "PAUSA DIARIA (Abre 6:00 PM NY)"
+    if (hora == 9 and minuto >= 30) or (10 <= hora <= 11):
+        return "HORA DORADA NY 🔥 (Alto Volumen)"
     return "ABIERTO EN VIVO 🟢"
 
 @app.get("/api/precios")
@@ -61,40 +64,52 @@ def analizar_futuro(simbolo: str, tiempo: str = "5m"):
         df = yf.Ticker(info["proxy"]).history(period="5d", interval=tiempo)
         fut = yf.Ticker(info["futuro"]).history(period="5d", interval="1h")
         
-        precio_proxy = float(df["Close"].iloc[-1])
+        cierre_actual = float(df["Close"].iloc[-1])
+        apertura_actual = float(df["Open"].iloc[-1])
+        cierre_anterior = float(df["Close"].iloc[-2])
+        minimo_anterior = float(df["Low"].iloc[-2])
+        maximo_anterior = float(df["High"].iloc[-2])
+        
         precio_futuro = float(fut["Close"].iloc[-1])
-        factor_escala = precio_futuro / precio_proxy
+        factor_escala = precio_futuro / cierre_actual
 
+        # Triple filtro institucional: EMA 9 (Gatillo), EMA 20 (Tendencia corta), EMA 50 (Tendencia macro)
         ema9 = ta.trend.EMAIndicator(df["Close"], window=9).ema_indicator().iloc[-1]
-        ema21 = ta.trend.EMAIndicator(df["Close"], window=21).ema_indicator().iloc[-1]
+        ema20 = ta.trend.EMAIndicator(df["Close"], window=20).ema_indicator().iloc[-1]
+        ema50 = ta.trend.EMAIndicator(df["Close"], window=50).ema_indicator().iloc[-1]
         rsi = ta.momentum.RSIIndicator(df["Close"], window=14).rsi().iloc[-1]
         atr_proxy = ta.volatility.AverageTrueRange(df["High"], df["Low"], df["Close"], window=14).average_true_range().iloc[-1]
 
         atr_puntos = atr_proxy * factor_escala
-        sl_puntos = max(8.0, min(round(atr_puntos * 1.5, 1), 35.0))
+        sl_puntos = max(10.0, min(round(atr_puntos * 1.5, 1), 30.0))
         tp_puntos = round(sl_puntos * 2.0, 1)
 
         riesgo_por_contrato = sl_puntos * info["valor_punto"]
-        contratos = int(RIESGO_MAX_OPERACION // riesgo_por_contrato)
-        contratos = max(1, min(contratos, info["max_contratos"]))
+        contratos = max(1, min(int(RIESGO_MAX_OPERACION // riesgo_por_contrato), info["max_contratos"]))
         riesgo_total = round(contratos * riesgo_por_contrato, 2)
         ganancia_estimada = round(contratos * tp_puntos * info["valor_punto"], 2)
 
-        if ema9 > ema21 and 45 <= rsi <= 68:
-            direccion = "LONG / COMPRA 🟢"
-            motivo = "Tendencia alcista (EMA 9 > EMA 21) con fuerza sana"
-        elif ema9 < ema21 and 32 <= rsi <= 55:
-            direccion = "SHORT / VENTA 🔴"
-            motivo = "Tendencia bajista (EMA 9 < EMA 21) con presión vendedora"
-        elif rsi < 30:
-            direccion = "LONG / COMPRA 🟢"
-            motivo = "Rebote por sobreventa extrema (RSI < 30)"
-        elif rsi > 70:
-            direccion = "SHORT / VENTA 🔴"
-            motivo = "Retroceso por sobrecompra extrema (RSI > 70)"
+        # Evaluación del momento exacto de entrada (Gatillo)
+        tendencia_alcista = (cierre_actual > ema20) and (ema20 > ema50)
+        tendencia_bajista = (cierre_actual < ema20) and (ema20 < ema50)
+        vela_verde_fuerte = (cierre_actual > apertura_actual) and (cierre_actual > cierre_anterior)
+        vela_roja_fuerte = (cierre_actual < apertura_actual) and (cierre_actual < cierre_anterior)
+
+        if tendencia_alcista and vela_verde_fuerte and (50 <= rsi <= 68):
+            direccion = "ENTRAR COMPRA AHORA 🟢"
+            motivo = "GATILLO CONFIRMADO: Tendencia alcista (EMA 20>50) + Vela de impulso"
+        elif tendencia_bajista and vela_roja_fuerte and (32 <= rsi <= 50):
+            direccion = "ENTRAR VENTA AHORA 🔴"
+            motivo = "GATILLO CONFIRMADO: Tendencia bajista (EMA 20<50) + Vela de rechazo"
+        elif tendencia_alcista:
+            direccion = "ESPERAR GATILLO (ALCISTA) 🟡"
+            motivo = "Tendencia es alcista, pero espera una vela verde de confirmación"
+        elif tendencia_bajista:
+            direccion = "ESPERAR GATILLO (BAJISTA) 🟡"
+            motivo = "Tendencia es bajista, pero espera una vela roja de confirmación"
         else:
-            direccion = "ESPERAR / RANGO 🟡"
-            motivo = "Mercado lateral sin cruce claro (Protege tu Drawdown)"
+            direccion = "NO OPERAR / RANGO ⛔"
+            motivo = "Mercado sin dirección clara (EMAs cruzadas). Protege tu cuenta"
 
         return {
             "activo": info["nombre"],
